@@ -38,6 +38,7 @@ export interface Venta {
   monto_efectivo?: number | null;
   monto_cambio?: number | null;
   estado_pago: EstadoPagoVenta | string;
+  motivo_anulacion?: string | null;
   detalles?: DetalleVenta[];
   nombre_usuario?: string;
   nombre_cliente?: string;

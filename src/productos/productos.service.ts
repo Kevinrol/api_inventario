@@ -10,7 +10,11 @@ import { UpdateProductoDto } from './dto/update-producto.dto';
 import { AjusteStockDto } from './dto/ajuste-stock.dto';
 import { Knex } from 'knex';
 import { KNEX_CONNECTION } from '../database/database.provider';
-import { Producto, ProductoUnidad } from '../interfaces/producto.interface';
+import {
+  MovimientoStock,
+  Producto,
+  ProductoUnidad,
+} from '../interfaces/producto.interface';
 
 const UNIDADES_FIJAS: Record<string, number> = {
   unidad: 1,
@@ -61,19 +65,23 @@ export class ProductosService {
       }
     }
 
-    // 2. Nombre normalizado + marca + línea: solo activos
+    // 2. Nombre normalizado único global (sin importar marca, línea ni estado activo/inactivo)
     if (dto.nombre_producto) {
-      const query = this.knex('productos')
-        .where('estado', true)
-        .whereRaw('COALESCE(id_marca, 0) = ?', [dto.id_marca ?? 0])
-        .whereRaw('COALESCE(id_linea, 0) = ?', [dto.id_linea ?? 0]);
+      const query = this.knex('productos');
       if (excluirId) query.whereNot('id_producto', excluirId);
 
-      const candidatos = await query.select('id_producto', 'nombre_producto');
+      const candidatos = await query.select(
+        'id_producto',
+        'nombre_producto',
+        'estado',
+      );
       const buscado = this.normalizarTexto(dto.nombre_producto);
-      if (candidatos.some((c) => this.normalizarTexto(c.nombre_producto) === buscado)) {
+      const repetido = candidatos.find(
+        (c) => this.normalizarTexto(c.nombre_producto) === buscado,
+      );
+      if (repetido) {
         throw new ConflictException(
-          'Ya existe un producto con ese nombre para la misma marca y línea.',
+          `Ya existe un producto con ese nombre: "${repetido.nombre_producto}" (${repetido.estado ? 'Activo' : 'Inactivo'}).`,
         );
       }
     }
@@ -359,29 +367,14 @@ export class ProductosService {
       datosProducto.nombre_producto !== undefined &&
       this.normalizarTexto(datosProducto.nombre_producto) !==
         this.normalizarTexto(actual.nombre_producto);
-    const marcaCambio =
-      datosProducto.id_marca !== undefined &&
-      (datosProducto.id_marca ?? 0) !== (actual.id_marca ?? 0);
-    const lineaCambio =
-      datosProducto.id_linea !== undefined &&
-      (datosProducto.id_linea ?? 0) !== (actual.id_linea ?? 0);
-    const cambioClave = nombreCambio || marcaCambio || lineaCambio;
 
-    if (datosProducto.codigo_barras !== undefined || cambioClave) {
+    if (datosProducto.codigo_barras !== undefined || nombreCambio) {
       await this.buscarDuplicado(
         {
           codigo_barras: datosProducto.codigo_barras,
-          nombre_producto: cambioClave
-            ? (datosProducto.nombre_producto ?? actual.nombre_producto)
+          nombre_producto: nombreCambio
+            ? datosProducto.nombre_producto
             : undefined,
-          id_marca:
-            datosProducto.id_marca !== undefined
-              ? datosProducto.id_marca
-              : actual.id_marca,
-          id_linea:
-            datosProducto.id_linea !== undefined
-              ? datosProducto.id_linea
-              : actual.id_linea,
         } as CreateProductoDto,
         id_producto,
       );
@@ -413,7 +406,23 @@ export class ProductosService {
   }
 
   async ajustarStock(id: number, dto: AjusteStockDto): Promise<Producto> {
-    return this.knex.transaction(async (trx) => {
+    const motivo = dto.motivo.trim();
+    if (!motivo) {
+      throw new BadRequestException(
+        'El motivo es obligatorio para ajustar el stock.',
+      );
+    }
+
+    await this.knex.transaction(async (trx) => {
+      await trx.raw("SELECT set_config('tofor.motivo', ?, true)", [
+        `[${dto.tipo}] ${motivo}`,
+      ]);
+      if (dto.id_usuario != null) {
+        await trx.raw("SELECT set_config('tofor.usuario_id', ?, true)", [
+          String(dto.id_usuario),
+        ]);
+      }
+
       const actual = await trx('productos')
         .where({ id_producto: id })
         .forUpdate()
@@ -441,26 +450,47 @@ export class ProductosService {
         .where({ id_producto: id })
         .update({ stock_actual: nuevo });
 
-      const row = await trx('productos')
-        .leftJoin('marcas', 'productos.id_marca', 'marcas.id_marca')
-        .leftJoin(
-          'lineas_productos',
-          'productos.id_linea',
-          'lineas_productos.id_linea',
-        )
-        .select(
-          'productos.*',
-          'marcas.nombre_marca',
-          'lineas_productos.nombre_linea',
-        )
-        .where('productos.id_producto', id)
-        .first();
-
-      return (
-        (await this.findOne(id)) ||
-        this.parseProducto(row)
-      );
+      await trx('movimientos_stock').insert({
+        id_producto: id,
+        tipo: dto.tipo,
+        cantidad: dto.cantidad,
+        stock_anterior: anterior,
+        stock_nuevo: nuevo,
+        motivo,
+        id_usuario: dto.id_usuario ?? null,
+      });
     });
+
+    return this.findOne(id);
+  }
+
+  async getMovimientos(id_producto: number): Promise<MovimientoStock[]> {
+    await this.findOne(id_producto);
+
+    const rows = await this.knex('movimientos_stock as m')
+      .leftJoin('usuarios as u', 'm.id_usuario', 'u.id_usuario')
+      .select(
+        'm.id_movimiento',
+        'm.id_producto',
+        'm.tipo',
+        'm.cantidad',
+        'm.stock_anterior',
+        'm.stock_nuevo',
+        'm.motivo',
+        'm.id_usuario',
+        'u.nombre_completo as nombre_usuario',
+        'm.fecha',
+      )
+      .where('m.id_producto', id_producto)
+      .orderBy('m.fecha', 'desc')
+      .orderBy('m.id_movimiento', 'desc');
+
+    return rows.map((r) => ({
+      ...r,
+      cantidad: Number(r.cantidad),
+      stock_anterior: Number(r.stock_anterior),
+      stock_nuevo: Number(r.stock_nuevo),
+    }));
   }
 
   async remove(id_producto: number): Promise<Producto> {

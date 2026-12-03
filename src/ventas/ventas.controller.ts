@@ -11,6 +11,7 @@ import {
 import { VentasService } from './ventas.service';
 import { CreateVentaDto } from './dto/create-venta.dto';
 import { UpdateVentaDto } from './dto/update-venta.dto';
+import { AnularVentaDto } from './dto/anular-venta.dto';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 
 @ApiTags('ventas')
@@ -91,9 +92,9 @@ export class VentasController {
   @Delete(':id')
   @ApiOperation({
     summary:
-      'Anular una venta (baja lógica a estado Anulado y restitución de stock)',
+      'Anular una venta con motivo obligatorio (baja lógica a estado Anulado y restitución de stock)',
   })
-  remove(@Param('id') id: string) {
-    return this.ventasService.remove(+id);
+  remove(@Param('id') id: string, @Body() anularVentaDto: AnularVentaDto) {
+    return this.ventasService.remove(+id, anularVentaDto);
   }
 }

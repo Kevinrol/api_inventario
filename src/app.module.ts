@@ -13,11 +13,13 @@ import { ClientesModule } from './clientes/clientes.module';
 import { VentasModule } from './ventas/ventas.module';
 import { PedidosProveedorModule } from './pedidos-proveedor/pedidos-proveedor.module';
 import { ReportesModule } from './reportes/reportes.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     DatabaseModule,
+    StorageModule,
     ProveedoresModule,
     UsuariosModule,
     MarcasModule,

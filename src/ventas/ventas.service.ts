@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { CreateVentaDto } from './dto/create-venta.dto';
 import { UpdateVentaDto } from './dto/update-venta.dto';
+import { AnularVentaDto } from './dto/anular-venta.dto';
 import { Knex } from 'knex';
 import { KNEX_CONNECTION } from '../database/database.provider';
 import {
@@ -439,9 +440,24 @@ export class VentasService {
     return this.findOne(id_venta);
   }
 
-  async remove(id_venta: number): Promise<Venta> {
-    return await this.knex.transaction(async (trx) => {
-      const venta = await trx('ventas').where({ id_venta }).first();
+  async remove(id_venta: number, dto: AnularVentaDto): Promise<Venta> {
+    const motivo = dto?.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo de anulación es obligatorio.');
+    }
+
+    await this.knex.transaction(async (trx) => {
+      await trx.raw("SELECT set_config('tofor.motivo', ?, true)", [motivo]);
+      if (dto?.id_usuario != null) {
+        await trx.raw("SELECT set_config('tofor.usuario_id', ?, true)", [
+          String(dto.id_usuario),
+        ]);
+      }
+
+      const venta = await trx('ventas')
+        .where({ id_venta })
+        .forUpdate()
+        .first();
       if (!venta) {
         throw new NotFoundException(`Venta con ID ${id_venta} no encontrada.`);
       }
@@ -452,10 +468,13 @@ export class VentasService {
         );
       }
 
-      // 1. Soft delete: marcar estado_pago como Anulado
+      // 1. Soft delete: marcar estado_pago como Anulado y guardar el motivo
       await trx('ventas')
         .where({ id_venta })
-        .update({ estado_pago: EstadoPagoVenta.ANULADO });
+        .update({
+          estado_pago: EstadoPagoVenta.ANULADO,
+          motivo_anulacion: motivo,
+        });
 
       // 2. Reponer el stock de los productos vendidos
       const detalles = await trx('detalle_ventas').where({ id_venta });
@@ -464,9 +483,8 @@ export class VentasService {
           .where({ id_producto: d.id_producto })
           .increment('stock_actual', d.cantidad);
       }
-
-      const ventaActualizada = await this.findOne(id_venta);
-      return ventaActualizada;
     });
+
+    return this.findOne(id_venta);
   }
 }

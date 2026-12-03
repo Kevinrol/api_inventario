@@ -6,6 +6,8 @@ import {
   ValidateNested,
   Min,
   IsString,
+  IsInt,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -36,6 +38,27 @@ export class CreateDetalleCompraProveedorDto {
   )
   @Min(0, { message: 'El precio de costo unitario no puede ser negativo.' })
   precio_costo_unitario: number;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Unidad o presentación de compra (ej. Unidad, Docena, Caja, Paquete)',
+    example: 'Caja',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  unidad_compra?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Cantidad de unidades sueltas por presentación',
+    example: 24,
+  })
+  @IsOptional()
+  @IsInt({ message: 'El factor de conversión debe ser un número entero.' })
+  @Min(1, { message: 'El factor de conversión debe ser al menos 1.' })
+  factor_conversion?: number;
 }
 
 export class CreateCompraProveedorDto {

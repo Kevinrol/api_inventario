@@ -14,6 +14,12 @@ import {
 } from '../interfaces/compra-proveedor.interface';
 import { EstadoPedido } from '../interfaces/pedido-proveedor.interface';
 
+const UNIDADES_FIJAS: Record<string, number> = {
+  unidad: 1,
+  'media docena': 6,
+  docena: 12,
+};
+
 @Injectable()
 export class ComprasProveedoresService {
   constructor(@Inject(KNEX_CONNECTION) private readonly knex: Knex) {}
@@ -62,15 +68,8 @@ export class ComprasProveedoresService {
       );
     }
 
-    // 2. Calcular total pagado sumando subtotales
-    let totalPagado = 0;
-    const detallesConSubtotal = detalles.map((d) => {
-      const subtotal = Number(
-        (d.cantidad_recibida * d.precio_costo_unitario).toFixed(2),
-      );
-      totalPagado = Number((totalPagado + subtotal).toFixed(2));
-      return { ...d, subtotal };
-    });
+    // 2. Preparar detalles (el subtotal y total_pagado se calculan tras resolver factor_conversion)
+    const detallesEntrada = detalles.map((d) => ({ ...d }));
 
     try {
       return await this.knex.transaction(async (trx) => {
@@ -130,7 +129,7 @@ export class ComprasProveedoresService {
           );
         }
 
-        for (const d of detallesConSubtotal) {
+        for (const d of detallesEntrada) {
           const producto = await trx('productos as p')
             .leftJoin('marcas as m', 'p.id_marca', 'm.id_marca')
             .select('p.*', 'm.nombre_marca')
@@ -154,7 +153,106 @@ export class ComprasProveedoresService {
           }
         }
 
-        // 1. Insertar maestro (compra)
+        // 1. Resolver unidades, equivalencias, subtotales y total pagado
+        let totalPagado = 0;
+        const detallesPreparados: Array<{
+          id_detalle_pedido: number | null;
+          id_producto: number;
+          cantidad_recibida: number;
+          unidad_compra: string;
+          factor_conversion: number;
+          unidades_totales: number;
+          precio_costo_unitario: number;
+          subtotal: number;
+        }> = [];
+
+        for (const d of detallesEntrada) {
+          const lineaPed =
+            d.id_detalle_pedido != null
+              ? mapaDetallePedidoPorId.get(Number(d.id_detalle_pedido))
+              : compraInfo.id_pedido
+                ? mapaDetallePedidoPorProducto.get(Number(d.id_producto))
+                : undefined;
+
+          const idDetallePedido =
+            d.id_detalle_pedido ??
+            (lineaPed ? Number(lineaPed.id_detalle_pedido) : null);
+
+          let unidadCompra: string;
+          let factorConversion: number;
+
+          if (lineaPed) {
+            unidadCompra = String(lineaPed.unidad_venta || 'Unidad');
+            factorConversion = Math.max(
+              1,
+              Number(lineaPed.factor_conversion ?? 1),
+            );
+          } else {
+            unidadCompra = (d.unidad_compra || 'Unidad').trim() || 'Unidad';
+            const claveUnidad = unidadCompra.toLowerCase();
+            const factorFijo = UNIDADES_FIJAS[claveUnidad];
+
+            if (factorFijo !== undefined) {
+              factorConversion = factorFijo;
+            } else {
+              const registroUnidad = await trx('producto_unidades')
+                .where({ id_producto: d.id_producto })
+                .whereRaw('LOWER(TRIM(nombre_unidad)) = ?', [claveUnidad])
+                .first();
+
+              const factorSolicitado =
+                d.factor_conversion !== undefined &&
+                Number(d.factor_conversion) >= 1
+                  ? Math.floor(Number(d.factor_conversion))
+                  : undefined;
+
+              if (registroUnidad) {
+                factorConversion =
+                  factorSolicitado ??
+                  Math.max(1, Number(registroUnidad.cantidad_unidades ?? 1));
+                if (
+                  registroUnidad.es_editable &&
+                  factorSolicitado !== undefined &&
+                  Number(registroUnidad.cantidad_unidades) !== factorSolicitado
+                ) {
+                  await trx('producto_unidades')
+                    .where({
+                      id_unidad_producto: registroUnidad.id_unidad_producto,
+                    })
+                    .update({ cantidad_unidades: factorSolicitado });
+                }
+              } else {
+                factorConversion = factorSolicitado ?? 1;
+                await trx('producto_unidades').insert({
+                  id_producto: d.id_producto,
+                  nombre_unidad: unidadCompra,
+                  cantidad_unidades: factorConversion,
+                  es_editable: true,
+                });
+              }
+            }
+          }
+
+          const unidadesTotales =
+            Number(d.cantidad_recibida) * factorConversion;
+          const subtotal = lineaPed
+            ? Number((d.cantidad_recibida * d.precio_costo_unitario).toFixed(2))
+            : Number((unidadesTotales * d.precio_costo_unitario).toFixed(2));
+          totalPagado = Number((totalPagado + subtotal).toFixed(2));
+
+          detallesPreparados.push({
+            id_detalle_pedido: idDetallePedido,
+            id_producto: d.id_producto,
+            cantidad_recibida: d.cantidad_recibida,
+            unidad_compra: unidadCompra,
+            factor_conversion: factorConversion,
+            unidades_totales: unidadesTotales,
+            precio_costo_unitario: d.precio_costo_unitario,
+            subtotal,
+          });
+        }
+
+        // 2. Insertar maestro (compra) con totalPagado real
         const [compraInsertada] = await trx('compras_proveedores')
           .insert({
             id_proveedor: compraInfo.id_proveedor,
@@ -169,38 +267,11 @@ export class ComprasProveedoresService {
           })
           .returning('*');
 
-        // 2. Insertar detalles (con id_detalle_pedido enviado o buscado por id_producto)
-        const detallesAInsertar = detallesConSubtotal.map((d) => {
-          const lineaPed =
-            d.id_detalle_pedido != null
-              ? mapaDetallePedidoPorId.get(Number(d.id_detalle_pedido))
-              : compraInfo.id_pedido
-                ? mapaDetallePedidoPorProducto.get(Number(d.id_producto))
-                : undefined;
-
-          const idDetallePedido =
-            d.id_detalle_pedido ??
-            (lineaPed ? Number(lineaPed.id_detalle_pedido) : null);
-
-          const unidadCompra = String(lineaPed?.unidad_venta || 'Unidad');
-          const factorConversion = Math.max(
-            1,
-            Number(lineaPed?.factor_conversion ?? 1),
-          );
-          const unidadesTotales = Number(d.cantidad_recibida) * factorConversion;
-
-          return {
-            id_compra: compraInsertada.id_compra,
-            id_detalle_pedido: idDetallePedido,
-            id_producto: d.id_producto,
-            cantidad_recibida: d.cantidad_recibida,
-            unidad_compra: unidadCompra,
-            factor_conversion: factorConversion,
-            unidades_totales: unidadesTotales,
-            precio_costo_unitario: d.precio_costo_unitario,
-            subtotal: d.subtotal,
-          };
-        });
+        // 3. Insertar detalles
+        const detallesAInsertar = detallesPreparados.map((dp) => ({
+          id_compra: compraInsertada.id_compra,
+          ...dp,
+        }));
 
         const detallesInsertados = await trx('detalle_compras_proveedores')
           .insert(detallesAInsertar)

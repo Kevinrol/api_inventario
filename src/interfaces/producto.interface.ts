@@ -6,6 +6,19 @@ export interface ProductoUnidad {
   es_editable: boolean;
 }
 
+export interface MovimientoStock {
+  id_movimiento: number;
+  id_producto: number;
+  tipo: 'ENTRADA' | 'SALIDA' | 'FIJAR';
+  cantidad: number;
+  stock_anterior: number;
+  stock_nuevo: number;
+  motivo: string;
+  id_usuario?: number | null;
+  nombre_usuario?: string | null;
+  fecha: string | Date;
+}
+
 export interface Producto {
   id_producto: number;
   codigo_barras?: string | null;

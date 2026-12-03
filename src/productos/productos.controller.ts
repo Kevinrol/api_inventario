@@ -64,6 +64,18 @@ export class ProductosController {
     return prod.unidades ?? [];
   }
 
+  @Get(':id/movimientos')
+  @ApiOperation({
+    summary: 'Obtener el historial de ajustes manuales de stock de un producto',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Listado de movimientos de stock ordenados del más reciente al más antiguo.',
+  })
+  getMovimientos(@Param('id') id: string) {
+    return this.productosService.getMovimientos(+id);
+  }
+
   @Patch(':id/stock')
   @ApiOperation({ summary: 'Ajustar el stock de un producto' })
   @ApiResponse({ status: 200, description: 'Stock actualizado correctamente.' })

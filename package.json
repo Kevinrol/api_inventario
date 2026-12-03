@@ -18,7 +18,16 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "test:int": "jest integration.spec.ts"
+    "test:int": "jest integration.spec.ts",
+    "db:status": "node scripts/db-switch.js status",
+    "db:local": "node scripts/db-switch.js use local",
+    "db:supabase": "node scripts/db-switch.js use supabase",
+    "start:dev:local": "node scripts/db-switch.js run local",
+    "start:dev:supabase": "node scripts/db-switch.js run supabase",
+    "seed:local": "node --env-file=.env seed.js --target=local",
+    "seed:supabase": "node --env-file=.env seed.js --target=supabase",
+    "minio:up": "docker compose -f ../docker-compose.yml up -d minio",
+    "minio:down": "docker compose -f ../docker-compose.yml stop minio"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -31,6 +40,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "knex": "^3.3.0",
+    "minio": "^8.0.7",
     "pg": "^8.23.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
@@ -44,6 +54,7 @@
     "@types/bcryptjs": "^2.4.6",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
+    "@types/multer": "^2.3.0",
     "@types/node": "^24.0.0",
     "@types/supertest": "^7.0.0",
     "eslint": "^9.18.0",
